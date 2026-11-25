@@ -278,29 +278,77 @@ namespace OpenSkp.Tests
             Assert.Contains(sceneFactors, f => f[0] == 1.0 && Math.Abs(f[1] - 84.0 / 255.0) < 1e-6);
             Assert.Contains(sceneFactors, f => Math.Abs(f[0] - 188.0 / 255.0) < 1e-6);
 
-            // Embedded plain textures keep their factor unchanged.
+            // Embedded non-colorized textures write [1, 1, 1, alpha], while scene
+            // GltfMaterials keeps average colours and colorized materials stay tinted (#657).
             var capillaScene = SkpFile.BuildScene(FixturePath("capilla_quiroz_v17.skp"));
-            var expectedTexFactors = capillaScene.GltfMaterials
+            var capillaInstanced = SkpFile.BuildInstancedScene(FixturePath("capilla_quiroz_v17.skp"));
+            var sceneTexFactors = capillaScene.GltfMaterials
                 .Cast<System.Collections.Generic.IDictionary<string, object>>()
                 .Select(m => (System.Collections.Generic.IDictionary<string, object>)m["pbrMetallicRoughness"])
                 .Where(p => p.ContainsKey("baseColorTexture"))
                 .Select(p => (double[])p["baseColorFactor"])
                 .ToList();
-            var (capillaJson, _) = ParseGlb(GlbExport.ToGlb(capillaScene, new GlbOptions { Textures = true }));
-            var actualTexFactors = capillaJson.GetProperty("materials")
-                .EnumerateArray()
-                .Select(m => m.GetProperty("pbrMetallicRoughness"))
-                .Where(p => p.TryGetProperty("baseColorTexture", out _))
-                .Select(p => p.GetProperty("baseColorFactor").EnumerateArray().Select(e => e.GetDouble()).ToArray())
-                .ToList();
-            Assert.Equal(expectedTexFactors.Count, actualTexFactors.Count);
-            for (int i = 0; i < expectedTexFactors.Count; i++)
+            Assert.Contains(sceneTexFactors, f => f[0] < 0.6 && f[2] < 0.2);
+            var expectedWhiteFactors = sceneTexFactors.Select(f => new[] { 1.0, 1.0, 1.0, f[3] }).ToList();
+
+            foreach (var capillaGlb in new[]
             {
-                for (int c = 0; c < 4; c++)
+                GlbExport.ToGlb(capillaScene, new GlbOptions { Textures = true }),
+                InstancedGlbExport.ToInstancedGlb(capillaInstanced, new InstancedGlbOptions { Textures = true }),
+            })
+            {
+                var (capillaJson, _) = ParseGlb(capillaGlb);
+                var actualTexFactors = capillaJson.GetProperty("materials")
+                    .EnumerateArray()
+                    .Select(m => m.GetProperty("pbrMetallicRoughness"))
+                    .Where(p => p.TryGetProperty("baseColorTexture", out _))
+                    .Select(p => p.GetProperty("baseColorFactor").EnumerateArray().Select(e => e.GetDouble()).ToArray())
+                    .ToList();
+                Assert.Equal(expectedWhiteFactors.Count, actualTexFactors.Count);
+                for (int i = 0; i < expectedWhiteFactors.Count; i++)
                 {
-                    Assert.Equal(expectedTexFactors[i][c], actualTexFactors[i][c], 9);
+                    for (int c = 0; c < 4; c++)
+                    {
+                        Assert.Equal(expectedWhiteFactors[i][c], actualTexFactors[i][c], 9);
+                    }
                 }
             }
+
+            // Colorized material (extras.sketchup.colorized = true) keeps its tint factor.
+            var colScene = TriangleScene();
+            colScene.Textures = new System.Collections.Generic.List<SceneTexture>
+            {
+                new SceneTexture { Data = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, MimeType = "image/png", Filename = "t.png" },
+            };
+            colScene.GltfMaterials = new System.Collections.Generic.List<object>
+            {
+                new System.Collections.Generic.Dictionary<string, object>
+                {
+                    ["pbrMetallicRoughness"] = new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        ["baseColorFactor"] = new[] { 30.0 / 255.0, 160.0 / 255.0, 60.0 / 255.0, 0.5 },
+                        ["metallicFactor"] = 0.0,
+                        ["roughnessFactor"] = 0.8,
+                        ["baseColorTexture"] = new System.Collections.Generic.Dictionary<string, object> { ["index"] = 0 },
+                    },
+                    ["alphaMode"] = "BLEND",
+                    ["extras"] = new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        ["sketchup"] = new System.Collections.Generic.Dictionary<string, object> { ["colorized"] = true },
+                    },
+                },
+            };
+            var (colJson, _) = ParseGlb(GlbExport.ToGlb(colScene, new GlbOptions { Textures = true }));
+            var colBcf = colJson.GetProperty("materials")[0]
+                .GetProperty("pbrMetallicRoughness")
+                .GetProperty("baseColorFactor")
+                .EnumerateArray()
+                .Select(e => e.GetDouble())
+                .ToArray();
+            Assert.Equal(30.0 / 255.0, colBcf[0], 9);
+            Assert.Equal(160.0 / 255.0, colBcf[1], 9);
+            Assert.Equal(60.0 / 255.0, colBcf[2], 9);
+            Assert.Equal(0.5, colBcf[3], 9);
         }
 
         private static (JsonElement Json, byte[] Binary) ParseGlb(byte[] bytes)

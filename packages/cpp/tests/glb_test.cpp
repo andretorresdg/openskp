@@ -326,29 +326,49 @@ TEST(Glb, ConvertsSrgbBaseColorFactorToLinearInBakedAndInstancedExports) {
   EXPECT_DOUBLE_EQ(baked.gltf_materials[3].pbr_metallic_roughness.base_color_factor[0],
                    188.0 / 255.0);
 
-  // Plain textured material with embedded image keeps its baseColorFactor unchanged.
-  Scene tex_scene;
-  GltfMaterial tex_mat{
-      "PlainTex", "", {{138.0 / 255.0, 64.0 / 255.0, 36.0 / 255.0, 1.0}, 0.0, 0.8}, false};
-  tex_mat.pbr_metallic_roughness.base_color_texture = std::size_t{0};
-  tex_scene.gltf_materials.push_back(tex_mat);
-  tex_scene.textures.push_back(
-      {ByteBuffer{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, "image/png", "tile.png"});
-  tex_scene.glb_primitives.push_back(baked.glb_primitives[0]);
+  // Plain textured materials with embedded images write [1, 1, 1, alpha] while
+  // keeping scene.gltf_materials untouched (#657).
+  const auto capilla_skp = SkpFile::open(test::fixture("capilla_quiroz_v17.skp"));
+  const auto capilla_baked = capilla_skp.build_scene();
+  const auto capilla_inst = capilla_skp.build_instanced_scene();
   tinygltf::TinyGLTF loader;
   loader.SetImageLoader([](tinygltf::Image*, const int, std::string*, std::string*, int, int,
                            const unsigned char*, int, void*) { return true; },
                         nullptr);
-  tinygltf::Model tex_model;
-  std::string err;
-  std::string warn;
-  const auto tex_bytes = to_glb(tex_scene, GlbOptions{true});
-  ASSERT_TRUE(
-      loader.LoadBinaryFromMemory(&tex_model, &err, &warn, tex_bytes.data(), tex_bytes.size()));
-  const auto& tex_bcf = tex_model.materials[0].pbrMetallicRoughness.baseColorFactor;
-  EXPECT_NEAR(tex_bcf[0], 138.0 / 255.0, 1e-12);
-  EXPECT_NEAR(tex_bcf[1], 64.0 / 255.0, 1e-12);
-  EXPECT_NEAR(tex_bcf[2], 36.0 / 255.0, 1e-12);
+  for (const auto& tex_bytes : {to_glb(capilla_baked, GlbOptions{true}),
+                                to_instanced_glb(capilla_inst, InstancedGlbOptions{true})}) {
+    tinygltf::Model tex_model;
+    std::string err;
+    std::string warn;
+    ASSERT_TRUE(
+        loader.LoadBinaryFromMemory(&tex_model, &err, &warn, tex_bytes.data(), tex_bytes.size()));
+    std::size_t tex_count = 0;
+    std::size_t half_alpha_count = 0;
+    for (const auto& gm : tex_model.materials) {
+      if (gm.pbrMetallicRoughness.baseColorTexture.index >= 0) {
+        ++tex_count;
+        EXPECT_DOUBLE_EQ(gm.pbrMetallicRoughness.baseColorFactor[0], 1.0);
+        EXPECT_DOUBLE_EQ(gm.pbrMetallicRoughness.baseColorFactor[1], 1.0);
+        EXPECT_DOUBLE_EQ(gm.pbrMetallicRoughness.baseColorFactor[2], 1.0);
+        if (gm.pbrMetallicRoughness.baseColorFactor[3] < 1.0) {
+          EXPECT_NEAR(gm.pbrMetallicRoughness.baseColorFactor[3], 0.5, 1e-2);
+          ++half_alpha_count;
+        }
+      }
+    }
+    EXPECT_EQ(tex_count, 4U);
+    EXPECT_EQ(half_alpha_count, 2U);
+  }
+  // Scene gltf_materials still carries the image average colours.
+  bool saw_spanish_tile_avg = false;
+  for (const auto& sm : capilla_baked.gltf_materials) {
+    if (sm.pbr_metallic_roughness.base_color_texture.has_value() &&
+        sm.pbr_metallic_roughness.base_color_factor[0] < 0.6 &&
+        sm.pbr_metallic_roughness.base_color_factor[2] < 0.2) {
+      saw_spanish_tile_avg = true;
+    }
+  }
+  EXPECT_TRUE(saw_spanish_tile_avg);
 }
 
 }  // namespace

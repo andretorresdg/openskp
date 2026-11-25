@@ -197,17 +197,47 @@ describe('toGLB', () => {
     expect(sceneFactors.some((f) => Math.abs(f[1] - 84 / 255) < 1e-6 && f[0] === 1)).toBe(true);
     expect(sceneFactors.some((f) => Math.abs(f[0] - 188 / 255) < 1e-6)).toBe(true);
 
-    // Embedded plain textures keep their factor unchanged.
+    // Embedded non-colorized textures write [1, 1, 1, alpha], while scene
+    // gltfMaterials keeps average colours and colorized materials stay tinted (#657).
     const capillaBuf = fs.readFileSync(path.join(__dirname, 'fixtures', 'capilla_quiroz_v17.skp'));
     const capillaAb = capillaBuf.buffer.slice(capillaBuf.byteOffset, capillaBuf.byteOffset + capillaBuf.byteLength) as ArrayBuffer;
     const capillaScene = buildScene(capillaAb);
-    const expectedTexFactors = (capillaScene.gltfMaterials as any[])
+    const capillaInstanced = buildInstancedScene(capillaAb);
+    const sceneTexFactors = (capillaScene.gltfMaterials as any[])
       .filter((m) => m.pbrMetallicRoughness?.baseColorTexture)
       .map((m) => m.pbrMetallicRoughness.baseColorFactor);
-    const { json: capillaGlbJson } = parseGlb(toGLB(capillaScene, { textures: true }));
-    const actualTexFactors = capillaGlbJson.materials
-      .filter((m: any) => m.pbrMetallicRoughness?.baseColorTexture)
-      .map((m: any) => m.pbrMetallicRoughness.baseColorFactor);
-    expect(actualTexFactors).toEqual(expectedTexFactors);
+    expect(sceneTexFactors.some((f) => f[0] < 0.6 && f[2] < 0.2)).toBe(true);
+    const expectedWhiteFactors = sceneTexFactors.map((f) => [1, 1, 1, f[3]]);
+
+    for (const exportedBytes of [
+      toGLB(capillaScene, { textures: true }),
+      toInstancedGLB(capillaInstanced, { textures: true }),
+    ]) {
+      const { json: capillaGlbJson } = parseGlb(exportedBytes);
+      const actualTexFactors = capillaGlbJson.materials
+        .filter((m: any) => m.pbrMetallicRoughness?.baseColorTexture)
+        .map((m: any) => m.pbrMetallicRoughness.baseColorFactor);
+      expect(actualTexFactors).toEqual(expectedWhiteFactors);
+    }
+
+    // Colorized material (extras.sketchup.colorized = true) keeps its tint factor.
+    const colorizedScene: SkpScene = {
+      ...triangleScene(),
+      textures: [{ data: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), mimeType: 'image/png', filename: 't.png' }],
+      gltfMaterials: [
+        {
+          pbrMetallicRoughness: {
+            baseColorFactor: [30 / 255, 160 / 255, 60 / 255, 0.5],
+            metallicFactor: 0,
+            roughnessFactor: 0.8,
+            baseColorTexture: { index: 0 },
+          },
+          alphaMode: 'BLEND',
+          extras: { sketchup: { colorized: true, colorize_type: 1 } },
+        },
+      ],
+    };
+    const { json: colJson } = parseGlb(toGLB(colorizedScene, { textures: true }));
+    expect(colJson.materials[0].pbrMetallicRoughness.baseColorFactor).toEqual([30 / 255, 160 / 255, 60 / 255, 0.5]);
   });
 });

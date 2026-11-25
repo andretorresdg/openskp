@@ -319,6 +319,54 @@ namespace OpenSkp
             return null;
         }
 
+        private static bool IsColorizedMaterial(IDictionary<string, object> mat)
+        {
+            if (!mat.TryGetValue("extras", out var extrasObj)) return false;
+            var extras = ToObjectDictionary(extrasObj);
+            if (extras == null || !extras.TryGetValue("sketchup", out var skpObj)) return false;
+            var skp = ToObjectDictionary(skpObj);
+            return skp != null && skp.TryGetValue("colorized", out var colObj) && colObj is bool b && b;
+        }
+
+        private static double GetFactorAlpha(object? factorObj)
+        {
+            if (factorObj is double[] arr && arr.Length > 3) return arr[3];
+            if (factorObj is IEnumerable enumerable && factorObj is not string)
+            {
+                int idx = 0;
+                foreach (var item in enumerable)
+                {
+                    if (idx == 3) return Convert.ToDouble(item, CultureInfo.InvariantCulture);
+                    idx++;
+                }
+            }
+            return 1.0;
+        }
+
+        private static object NormalizeEmbeddedTextureMaterial(
+            object mat,
+            IDictionary<string, object> dict,
+            IDictionary<string, object> pbr,
+            IDictionary<string, object> texRef,
+            int texIdx,
+            int mappedIdx)
+        {
+            bool colorized = IsColorizedMaterial(dict);
+            if (colorized && mappedIdx == texIdx) return mat;
+
+            var newPbr = new Dictionary<string, object>(pbr);
+            if (mappedIdx != texIdx)
+            {
+                newPbr["baseColorTexture"] = new Dictionary<string, object>(texRef) { ["index"] = mappedIdx };
+            }
+            if (!colorized)
+            {
+                double alpha = pbr.TryGetValue("baseColorFactor", out var bcfObj) ? GetFactorAlpha(bcfObj) : 1.0;
+                newPbr["baseColorFactor"] = new[] { 1.0, 1.0, 1.0, alpha };
+            }
+            return new Dictionary<string, object>(dict) { ["pbrMetallicRoughness"] = newPbr };
+        }
+
         private static object LinearizeMaterialWithoutTexture(object mat, bool stripTexture, bool stripMask)
         {
             var newMat = ToObjectDictionary(mat);
@@ -406,16 +454,9 @@ namespace OpenSkp
                     {
                         materials.Add(LinearizeMaterialWithoutTexture(m, stripTexture: true, stripMask: true));
                     }
-                    else if (mapped.Value == texIdx)
-                    {
-                        materials.Add(m);
-                    }
                     else
                     {
-                        var newTexRef = new Dictionary<string, object>(texRef) { ["index"] = mapped.Value };
-                        var newPbr = new Dictionary<string, object>(pbr) { ["baseColorTexture"] = newTexRef };
-                        var newMat = new Dictionary<string, object>(dict) { ["pbrMetallicRoughness"] = newPbr };
-                        materials.Add(newMat);
+                        materials.Add(NormalizeEmbeddedTextureMaterial(m, dict, pbr, texRef, texIdx, mapped.Value));
                     }
                 }
                 else

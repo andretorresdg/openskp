@@ -514,7 +514,7 @@ pub(crate) fn material_json(
         material.set("doubleSided", true);
     }
     let factor = if mapped_texture.is_some() {
-        pbr.base_color_factor
+        [1.0, 1.0, 1.0, pbr.base_color_factor[3]]
     } else {
         [
             srgb_to_linear(pbr.base_color_factor[0]),

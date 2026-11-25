@@ -460,26 +460,47 @@ fn converts_srgb_base_color_factor_to_linear_in_baked_and_instanced_exports() {
         188.0 / 255.0
     );
 
-    // Plain textured material with embedded image keeps its baseColorFactor unchanged.
-    let mut tex_scene = Scene::default();
-    let mut tex_mat = material(
-        "PlainTex",
-        [138.0 / 255.0, 64.0 / 255.0, 36.0 / 255.0, 1.0],
-        0.0,
-        0.8,
-        false,
-    );
-    tex_mat.pbr_metallic_roughness.base_color_texture = Some(0);
-    tex_scene.gltf_materials.push(tex_mat);
-    tex_scene.textures.push(SceneTexture {
-        data: vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-        mime_type: "image/png".into(),
-        filename: "tile.png".into(),
-    });
-    tex_scene.glb_primitives.push(flat_triangle());
-    let tex_model = load_glb(&to_glb(&tex_scene, &GlbOptions::new().with_textures(true)).unwrap());
-    let tex_bcf = factor_of(&tex_model.list("materials")[0]);
-    assert!((tex_bcf[0] - 138.0 / 255.0).abs() < 1e-12);
-    assert!((tex_bcf[1] - 64.0 / 255.0).abs() < 1e-12);
-    assert!((tex_bcf[2] - 36.0 / 255.0).abs() < 1e-12);
+    // Plain textured materials with embedded images write [1, 1, 1, alpha] while
+    // keeping scene.gltf_materials untouched (#657).
+    let capilla_skp = SkpFile::open(common::fixture("capilla_quiroz_v17.skp")).unwrap();
+    let capilla_baked = capilla_skp.build_scene(&Default::default()).unwrap();
+    let capilla_inst = capilla_skp
+        .build_instanced_scene(&Default::default())
+        .unwrap();
+    assert!(capilla_baked.gltf_materials.iter().any(|m| {
+        m.pbr_metallic_roughness.base_color_texture.is_some()
+            && m.pbr_metallic_roughness.base_color_factor[0] < 0.6
+            && m.pbr_metallic_roughness.base_color_factor[2] < 0.2
+    }));
+    for tex_bytes in [
+        to_glb(&capilla_baked, &GlbOptions::new().with_textures(true)).unwrap(),
+        to_instanced_glb(
+            &capilla_inst,
+            &InstancedGlbOptions::new().with_textures(true),
+        )
+        .unwrap(),
+    ] {
+        let tex_model = load_glb(&tex_bytes);
+        let mut tex_count = 0usize;
+        let mut half_alpha_count = 0usize;
+        for gm in tex_model.list("materials") {
+            let has_tex = gm
+                .find("pbrMetallicRoughness")
+                .and_then(|p| p.find("baseColorTexture"))
+                .is_some();
+            if has_tex {
+                tex_count += 1;
+                let bcf = factor_of(gm);
+                assert_eq!(bcf[0], 1.0);
+                assert_eq!(bcf[1], 1.0);
+                assert_eq!(bcf[2], 1.0);
+                if bcf[3] < 1.0 {
+                    assert!((bcf[3] - 0.5).abs() < 1e-2);
+                    half_alpha_count += 1;
+                }
+            }
+        }
+        assert_eq!(tex_count, 4);
+        assert_eq!(half_alpha_count, 2);
+    }
 }

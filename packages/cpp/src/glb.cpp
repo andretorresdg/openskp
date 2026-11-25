@@ -185,8 +185,8 @@ gltf::Model make_model(const Scene& scene, const GlbOptions& options) {
       mapped_tex = filtered.remap[*source_pbr.base_color_texture];
     }
     if (mapped_tex) {
-      material.pbrMetallicRoughness.baseColorFactor.assign(source_pbr.base_color_factor.begin(),
-                                                           source_pbr.base_color_factor.end());
+      material.pbrMetallicRoughness.baseColorFactor = {1.0, 1.0, 1.0,
+                                                       source_pbr.base_color_factor[3]};
     } else {
       material.pbrMetallicRoughness.baseColorFactor = {
           srgb_to_linear(source_pbr.base_color_factor[0]),

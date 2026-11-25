@@ -292,20 +292,51 @@ void main() {
       expect(sceneFactors.any((f) => f[0] == 1.0 && (f[1] - 84 / 255).abs() < 1e-6), isTrue);
       expect(sceneFactors.any((f) => (f[0] - 188 / 255).abs() < 1e-6), isTrue);
 
-      // Embedded plain textures keep their factor unchanged.
-      final capillaScene = SkpFile.open('${Directory.current.path}/test/fixtures/capilla_quiroz_v17.skp').buildScene();
-      final expectedTexFactors = capillaScene.gltfMaterials
+      // Embedded non-colorized textures write [1, 1, 1, alpha], while scene
+      // gltfMaterials keeps average colours and colorized materials stay tinted (#657).
+      final capillaSkp = SkpFile.open('${Directory.current.path}/test/fixtures/capilla_quiroz_v17.skp');
+      final capillaScene = capillaSkp.buildScene();
+      final capillaInstanced = capillaSkp.buildInstancedScene();
+      final sceneTexFactors = capillaScene.gltfMaterials
           .map((m) => m['pbrMetallicRoughness'] as Map<String, dynamic>)
           .where((p) => p.containsKey('baseColorTexture'))
           .map((p) => (p['baseColorFactor'] as List).cast<num>().map((e) => e.toDouble()).toList())
           .toList();
-      final capillaJson = _parseGlb(toGlb(capillaScene, textures: true)).json;
-      final actualTexFactors = (capillaJson['materials'] as List)
-          .map((m) => (m as Map)['pbrMetallicRoughness'] as Map<String, dynamic>)
-          .where((p) => p.containsKey('baseColorTexture'))
-          .map((p) => (p['baseColorFactor'] as List).cast<num>().map((e) => e.toDouble()).toList())
-          .toList();
-      expect(actualTexFactors, equals(expectedTexFactors));
+      expect(sceneTexFactors.any((f) => f[0] < 0.6 && f[2] < 0.2), isTrue);
+      final expectedWhiteFactors = [
+        for (final f in sceneTexFactors) <double>[1.0, 1.0, 1.0, f[3]],
+      ];
+      for (final capillaBytes in [
+        toGlb(capillaScene, textures: true),
+        toInstancedGlb(capillaInstanced, textures: true),
+      ]) {
+        final capillaJson = _parseGlb(capillaBytes).json;
+        final actualTexFactors = (capillaJson['materials'] as List)
+            .map((m) => (m as Map)['pbrMetallicRoughness'] as Map<String, dynamic>)
+            .where((p) => p.containsKey('baseColorTexture'))
+            .map((p) => (p['baseColorFactor'] as List).cast<num>().map((e) => e.toDouble()).toList())
+            .toList();
+        expect(actualTexFactors, equals(expectedWhiteFactors));
+      }
+
+      // Colorized material (extras.sketchup.colorized = true) keeps its tint factor.
+      final colScene = _triangleScene();
+      colScene.textures.add(capillaScene.textures.first);
+      colScene.gltfMaterials[0] = <String, dynamic>{
+        'pbrMetallicRoughness': <String, dynamic>{
+          'baseColorFactor': <double>[30 / 255, 160 / 255, 60 / 255, 0.5],
+          'metallicFactor': 0.0,
+          'roughnessFactor': 0.8,
+          'baseColorTexture': <String, dynamic>{'index': 0},
+        },
+        'alphaMode': 'BLEND',
+        'extras': <String, dynamic>{
+          'sketchup': <String, dynamic>{'colorized': true},
+        },
+      };
+      final colJson = _parseGlb(toGlb(colScene, textures: true)).json;
+      final colBcf = (((colJson['materials'] as List)[0] as Map)['pbrMetallicRoughness'] as Map)['baseColorFactor'];
+      expect(colBcf, equals([30 / 255, 160 / 255, 60 / 255, 0.5]));
     });
   });
 }

@@ -581,13 +581,19 @@ function linearizeBaseColorFactor(pbr: any): any {
   };
 }
 
+function isColorizedMaterial(mat: any): boolean {
+  return Boolean(mat?.extras?.sketchup?.colorized);
+}
+
 /**
  * Prepares `textures` and `materials` for GLB serialization without mutating
  * the input scene: strips all `baseColorTexture` references when `embed` is
  * off, omits any non-PNG/JPEG texture (such as TIFF or BMP kept via
  * `originalTextures: true`) when `embed` is on with remapped indices and one
- * warning per skipped image, and converts untextured `baseColorFactor` RGB
- * components from sRGB to linear light (alpha unchanged).
+ * warning per skipped image, converts untextured `baseColorFactor` RGB
+ * components from sRGB to linear light (alpha unchanged), and sets
+ * non-colorized embedded-texture materials' `baseColorFactor` to
+ * `[1, 1, 1, alpha]` so the texture is not darkened by its average colour.
  */
 export function filterGltfTextures(
   rawTextures: SceneTexture[],
@@ -654,12 +660,24 @@ export function filterGltfTextures(
       if (nextMat.alphaMode === 'MASK') delete nextMat.alphaMode;
       return nextMat;
     }
-    if (mapped === texRef.index) return mat;
+    if (isColorizedMaterial(m)) {
+      if (mapped === texRef.index) return mat;
+      return {
+        ...m,
+        pbrMetallicRoughness: {
+          ...pbr,
+          baseColorTexture: { ...texRef, index: mapped },
+        },
+      };
+    }
+    const bcf = pbr.baseColorFactor;
+    const alpha = Array.isArray(bcf) && bcf.length > 3 ? bcf[3] : 1.0;
     return {
       ...m,
       pbrMetallicRoughness: {
         ...pbr,
-        baseColorTexture: { ...texRef, index: mapped },
+        baseColorFactor: [1.0, 1.0, 1.0, alpha],
+        baseColorTexture: mapped === texRef.index ? texRef : { ...texRef, index: mapped },
       },
     };
   });
